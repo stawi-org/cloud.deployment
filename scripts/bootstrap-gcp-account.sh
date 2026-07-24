@@ -499,28 +499,45 @@ else
 fi
 
 say "Ensuring project IAM roles on deploy SA"
+# Roles needed for OpenTofu modules: Cloud Run, SM, Pub/Sub, runtime SA create, images
 for role in \
   roles/run.admin \
   roles/secretmanager.admin \
   roles/pubsub.admin \
   roles/iam.serviceAccountAdmin \
   roles/iam.serviceAccountUser \
+  roles/artifactregistry.reader \
   roles/storage.objectViewer \
-  roles/serviceusage.serviceUsageConsumer
+  roles/serviceusage.serviceUsageConsumer \
+  roles/logging.logWriter
 do
-  ensure_iam_binding "$role" "serviceAccount:${SA_EMAIL}" || warn "could not bind $role"
-  say "  $role"
+  if ensure_iam_binding "$role" "serviceAccount:${SA_EMAIL}"; then
+    say "  $role"
+  else
+    # Retry once after IAM lag on new SA
+    sleep 5
+    ensure_iam_binding "$role" "serviceAccount:${SA_EMAIL}" \
+      && say "  $role (after retry)" \
+      || warn "could not bind $role"
+  fi
 done
 
 # Allow GitHub OIDC to impersonate deploy SA
 WIF_MEMBER="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${WIF_POOL}/attribute.repository/${GITHUB_REPO}"
-say "Ensuring WIF → SA binding"
-gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
-  --project="$PROJECT" \
-  --role="roles/iam.workloadIdentityUser" \
-  --member="$WIF_MEMBER" \
-  --quiet >/dev/null 2>&1 || true
-say "  workloadIdentityUser for ${GITHUB_REPO}"
+say "Ensuring WIF → SA binding (repo=${GITHUB_REPO})"
+if gcloud iam service-accounts get-iam-policy "$SA_EMAIL" --project="$PROJECT" --format=json 2>/dev/null \
+    | jq -e --arg m "$WIF_MEMBER" \
+      '.bindings[]? | select(.role=="roles/iam.workloadIdentityUser") | .members[]? | select(.==$m)' \
+      >/dev/null 2>&1; then
+  say "  workloadIdentityUser already bound"
+else
+  gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
+    --project="$PROJECT" \
+    --role="roles/iam.workloadIdentityUser" \
+    --member="$WIF_MEMBER" \
+    --quiet
+  say "  workloadIdentityUser bound for ${GITHUB_REPO}"
+fi
 
 say ""
 say "=========================================================="
@@ -572,54 +589,38 @@ git -C "$REPO_PATH" worktree add -b "$BRANCH" "$WORKTREE" "origin/${BASE_BRANCH}
 
 say "worktree: $WORKTREE"
 
-# --- Update gcp-accounts.yaml (public registry — plan intact) ---
-python3 - "$WORKTREE/config/gcp-accounts.yaml" "$ACCOUNT" "$ENV_NAME" "$PROJECT" "$REGION" \
-  "$WIF_PROVIDER_RESOURCE" "$SA_EMAIL" <<'PY'
-import sys
-from pathlib import Path
+# --- Update gcp-accounts.yaml (public registry — plan intact; yq only) ---
+REG_FILE="$WORKTREE/config/gcp-accounts.yaml"
+# Preserve existing github_environment if set (e.g. gcp-identity-dev)
+EXISTING_GH_ENV=$(yq -r ".accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].github_environment // \"\"" "$REG_FILE")
+if [[ -z "$EXISTING_GH_ENV" || "$EXISTING_GH_ENV" == "null" ]]; then
+  # Prefer short env suffix: stawi-dev → dev
+  short_env="${ENV_NAME#stawi-}"
+  EXISTING_GH_ENV="gcp-${ACCOUNT}-${short_env}"
+fi
 
-path, account, env, project, region, wif, sa = sys.argv[1:8]
-try:
-    import yaml
-except ImportError:
-    # minimal fallback without PyYAML: use yq externally — parent should have yq
-    sys.exit(0)
+LABEL_ENV="dev"
+[[ "$ENV_NAME" == "stawi-prod" ]] && LABEL_ENV="prod"
 
-text = Path(path).read_text()
-data = yaml.safe_load(text)
-acc = data.setdefault("accounts", {}).setdefault(account, {})
-envs = acc.setdefault("envs", {})
-slice_ = envs.setdefault(env, {})
-slice_["project_id"] = project
-slice_["region"] = region
-slice_["workload_identity_provider"] = wif
-slice_["deploy_service_account"] = sa
-slice_.setdefault("github_environment", f"gcp-{account}-{env.replace('stawi-', '')}" if False else f"gcp-{account}-{env}")
-# Prefer stable naming: gcp-identity-dev style already in file
-if "github_environment" not in slice_ or not slice_["github_environment"]:
-    slice_["github_environment"] = f"gcp-{account}-{env}"
-labels = slice_.setdefault("labels", {})
-labels.setdefault("managed-by", "cloud-deployment")
-labels.setdefault("domain", account)
-if env == "stawi-dev":
-    labels["environment"] = "dev"
-elif env == "stawi-prod":
-    labels["environment"] = "prod"
-
-# Keep github_environment from original if present and looks intentional
-# (we don't overwrite if already set to non-empty custom)
-Path(path).write_text(yaml.safe_dump(data, sort_keys=False, default_flow_style=False))
-print(f"updated {path} accounts.{account}.envs.{env}")
-PY
-
-# Prefer yq for reliable edit (works without PyYAML)
 yq -i "
   .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].project_id = \"${PROJECT}\" |
   .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].region = \"${REGION}\" |
   .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].workload_identity_provider = \"${WIF_PROVIDER_RESOURCE}\" |
-  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].deploy_service_account = \"${SA_EMAIL}\"
-" "$WORKTREE/config/gcp-accounts.yaml"
-say "updated config/gcp-accounts.yaml → ${ACCOUNT}/${ENV_NAME}"
+  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].deploy_service_account = \"${SA_EMAIL}\" |
+  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].github_environment = \"${EXISTING_GH_ENV}\" |
+  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].sops_auth_path = \"${AUTH_REL}\" |
+  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].labels.\"managed-by\" = \"cloud-deployment\" |
+  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].labels.domain = \"${ACCOUNT}\" |
+  .accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].labels.environment = \"${LABEL_ENV}\"
+" "$REG_FILE"
+say "updated config/gcp-accounts.yaml → ${ACCOUNT}/${ENV_NAME} (project=${PROJECT})"
+
+# Sanity: resolve-app-context must work after registry write
+if [[ -x "$WORKTREE/.github/scripts/resolve-app-context.sh" ]]; then
+  # Need a sample app that uses this gcp.account — or just yq-check fields
+  yq -e ".accounts[\"${ACCOUNT}\"].envs[\"${ENV_NAME}\"].project_id == \"${PROJECT}\"" "$REG_FILE" >/dev/null \
+    || die "registry project_id write verification failed"
+fi
 
 # --- SOPS-encrypted auth (like deployment.infra) ---
 mkdir -p "$WORKTREE/credentials/gcp/${ACCOUNT}/${ENV_NAME}"
@@ -635,14 +636,17 @@ auth:
   workload_identity_provider: ${WIF_PROVIDER_RESOURCE}
   deploy_service_account: ${SA_EMAIL}
   github_repository: ${GITHUB_REPO}
+  github_environment: ${EXISTING_GH_ENV}
+  wif_member: ${WIF_MEMBER}
   bootstrapped_at: "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  note: "GCP deploy metadata only — no Neon keys; runtime secrets in Secret Manager"
 EOF
 
 # filename-override: match .sops.yaml creation_rules (not the /tmp plaintext path)
 (
   cd "$WORKTREE"
   sops encrypt --filename-override "$AUTH_REL" "$AUTH_PLAIN" >"$AUTH_FILE"
-)
+) || die "sops encrypt failed (use: sops encrypt --filename-override …)"
 rm -f "$AUTH_PLAIN"
 if ! grep -q '^sops:' "$AUTH_FILE"; then
   die "auth.yaml does not look SOPS-encrypted"
@@ -654,18 +658,26 @@ mkdir -p "$WORKTREE/credentials"
 cat >"$WORKTREE/credentials/README.md" <<'EOF'
 # Encrypted credentials
 
-SOPS-encrypted GCP bootstrap metadata (age recipient in repo `.sops.yaml`).
+SOPS age recipient is in repo `.sops.yaml` (encrypt-only on bootstrap machines).
+
+## GCP (`scripts/bootstrap-gcp-account.sh`)
 
 - Path: `credentials/gcp/<account>/<env>/auth.yaml`
-- Written by `scripts/bootstrap-gcp-account.sh` (GCP only — no Neon)
-- Public registry remains `config/gcp-accounts.yaml` (project/WIF for CI resolve)
-- Runtime secrets (DATABASE_URL, etc.) live in **GCP Secret Manager**, not here
-- Neon orgs/keys are independent of GCP bootstrap; apps set neon.account separately
+- Non-secret project/WIF also written to `config/gcp-accounts.yaml` for CI resolve
+- Does **not** configure Neon
 
-Decrypt (operators with private age key only):
+## Neon (`scripts/bootstrap-neon-account.sh`)
+
+- Path: `credentials/neon/<account>/auth.yaml`
+- Independent of GCP; apps link via `app.yaml` only
+
+## Runtime secrets
+
+`DATABASE_URL` and app secrets live in **GCP Secret Manager**, not git.
 
 ```bash
 sops -d credentials/gcp/identity/stawi-dev/auth.yaml
+sops -d credentials/neon/identity/auth.yaml
 ```
 EOF
 
@@ -785,5 +797,12 @@ say "  account:  $ACCOUNT / $ENV_NAME"
 say "  project:  $PROJECT"
 say "  SA:       $SA_EMAIL"
 say "  WIF:      $WIF_PROVIDER_RESOURCE"
+say "  gh env:   ${EXISTING_GH_ENV:-} (optional apply protection in GHA)"
 say "  sops:     $AUTH_REL"
 say "  OPEN:     $OPEN_URL"
+say ""
+say "Next:"
+say "  1) Merge the PR"
+say "  2) ./.github/scripts/resolve-app-context.sh <app> ${ENV_NAME}"
+say "  3) Neon is separate: scripts/bootstrap-neon-account.sh --account <neon-key>"
+say "  4) Optional: create GH Environment ${EXISTING_GH_ENV:-gcp-…} in UI for apply protection"
