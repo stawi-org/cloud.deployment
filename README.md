@@ -34,6 +34,16 @@ app.yaml  →  gcp.account  →  config/gcp-accounts.yaml   →  project / WIF /
 | [docs/GCP_BOOTSTRAP.md](docs/GCP_BOOTSTRAP.md) | Cloud Shell GCP account bootstrap (WIF + SOPS PR) |
 | [docs/NEON_BOOTSTRAP.md](docs/NEON_BOOTSTRAP.md) | Independent Neon org onboard (SOPS + optional GH Env) |
 
+## Agent skills (Grok)
+
+Project skills under [`.grok/skills/`](.grok/skills/) encode the uniform deploy path:
+
+| Skill | Use for |
+|-------|---------|
+| `/stawi-cloud-deploy` | Add/deploy Frame Cloud Run + Neon apps, edge paths, checklists |
+| `/stawi-bootstrap-domain` | New GCP + Neon accounts + ship WIF |
+| `/stawi-cloudrun-ship` | Service-repo GHCR image releases (no monorepo pin PR) |
+
 ## Docs
 
 | Doc | Topic |
