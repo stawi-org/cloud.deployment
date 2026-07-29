@@ -1,33 +1,38 @@
-# Deploy opportunities (Cloud Run product + cluster crawl)
+# Deploy opportunities (Cloud Run + Neon single database)
 
-Customer-facing **discovery** and **matching** move to Cloud Run + Neon.  
-**Crawl / ingest** remains on the Kubernetes cluster (CNPG + NATS).
+Customer-facing **discovery** and **matching** run on **Cloud Run**.  
+**All structured data** (product catalog + crawl/ingest tables) lives on **one Neon project**.  
+Cluster still hosts optional crawl workers (when enabled) that connect to Neon — **no CNPG dual-DB**.
 
 | Plane | Account key | Project / org |
 |-------|-------------|----------------|
 | GCP | `opportunities` | `stawi-opportunities` (europe-west1) |
 | Neon | `opportunities` | org via `bootstrap-neon-account.sh` (SOPS present) |
 
-**Spec:** [superpowers/specs/2026-07-29-opportunities-cloudrun-neon-design.md](superpowers/specs/2026-07-29-opportunities-cloudrun-neon-design.md)
-
 ## Applications (Cloud Run)
 
 | App directory | Role | Neon | Public path |
 |---------------|------|------|-------------|
-| `opportunities-matching` | Candidates, matches, CV/chat, billing webhooks; **owns product Neon** | yes (owner) | `/matching` |
-| `opportunities-api` | Public search + detail; **no second Neon project** | attaches matching URL | **`/opportunities`** |
+| `opportunities-matching` | Candidates, matches, CV/chat, billing webhooks; **owns Neon project** | yes (owner) | `/matching` |
+| `opportunities-api` | Public search + detail; attaches matching DB URL | same Neon | **`/opportunities`** |
 
-**Not Cloud Run:** crawler, frontier-worker, worker-*, writer, materializer, NATS.
+**Optional on cluster (same Neon `DATABASE_URL`):** crawler, frontier-worker, worker-*, writer, materializer, NATS.
 
-## Data split (cost)
+## Database (single Neon)
 
-| Neon product (high value) | CNPG crawl (cluster) |
-|---------------------------|----------------------|
-| opportunities catalog, companies, flags | sources, recipes, crawl_runs |
-| candidates, matches, placement, saved jobs | url_frontier, host_state |
-| billing entitlement cache / checkouts | job_ingest_queue, ingest events |
+**One Postgres database** holds everything for now:
 
-Search on Neon uses **`lakebase_text`** (BM25), **not** `pg_search`.
+| Domain | Tables (examples) |
+|--------|-------------------|
+| Product / matching | `opportunities`, candidates, matches, placement, saved jobs, billing caches |
+| Crawl / ingest | `sources`, `source_recipes`, `crawl_*`, `job_ingest_queue`, `job_ingest_events`, frontier |
+
+Later: split into separate Neon databases/branches within the same org if cost or isolation requires it.
+
+Search uses **`lakebase_text`** (BM25), **not** `pg_search`.
+
+**Do not set `PRODUCT_DATABASE_URL`** in production — that dual-DB path is retired.  
+Workers use a single `DATABASE_URL` pointing at Neon.
 
 ## Path migration
 
@@ -37,59 +42,37 @@ Search on Neon uses **`lakebase_text`** (BM25), **not** `pg_search`.
 | OAuth resource `/jobs` | **`/opportunities`** |
 | `/matching` | `/matching` (unchanged) |
 
-Temporary 308 `/jobs` → `/opportunities` may be used during SPA cutover; remove after greenfield soak.
-
 ## Prerequisites
 
 1. GCP + Neon onboard for `opportunities` (merged).
-2. **Lakebase Search** enabled on the Neon product project (console/API) so `CREATE EXTENSION lakebase_text` succeeds.
-3. Cross-project: deploy SA can read identity Hydra/Keto if required by module.
-4. Seed SM in `stawi-opportunities`:
-   - `hydra-webhook-psk` (copy from identity)
-   - `billing-webhook-secret`
-   - `checkout-internal-token` (must match checkout)
-5. Images: `ghcr.io/stawi-opportunities/opportunities-{api,matching}:vX.Y.Z` (public GHCR).
+2. **Lakebase Search** enabled so `CREATE EXTENSION lakebase_text` succeeds.
+3. Seed SM in `stawi-opportunities`:
+   - `hydra-webhook-psk`, `billing-webhook-secret`, `checkout-internal-token`
+   - `opportunities-matching-database-url` (+ optional `-direct`)
+4. Images in AR `ghcr-mirror` (or public GHCR).
 
 ## Apply order
 
 ```text
-1. identity (Hydra/Keto) already live
-2. opportunities-matching   # Neon + migrations + Pub/Sub + secrets shells
-3. opportunities-api        # shared DB IAM + edge
-4. Enable edge routes in routes.prod.json (origin after apply)
-5. Cluster worker: CRAWL_DATABASE_URL + PRODUCT_DATABASE_URL + MATCHING_FANOUT_QUEUE_URL=gcppubsub://stawi-opportunities/opportunities-fanout
-6. Smoke gates → remove cluster HTTPRoutes /jobs + /matching → scale cluster api/matching to 0
+1. opportunities-matching   # Neon + product/matching migrations + Pub/Sub
+2. opportunities-api        # same DATABASE_URL
+3. Crawler capability migrate against Neon (DO_DATABASE_MIGRATE once)
+4. Edge routes /opportunities + /matching
+5. Cluster workers (optional): DATABASE_URL from Neon secret only
 ```
 
 ```bash
-gh workflow run app-apply.yml -f app=opportunities-matching -f env=stawi-prod
-# wait for Ready + migrate
-gh workflow run app-apply.yml -f app=opportunities-api -f env=stawi-prod
+# Neon URL into cluster for crawl workers + migrate jobs
+URL=$(gcloud secrets versions access latest \
+  --secret=opportunities-matching-database-url \
+  --project=stawi-opportunities)
+kubectl -n product-opportunities create secret generic product-neon-credentials-opportunities \
+  --from-literal=DATABASE_URL="$URL" \
+  --from-literal=PRODUCT_DATABASE_URL="$URL" \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-## Reused services (do not reimplement)
-
-| Env | URL |
-|-----|-----|
-| `PROFILE_SERVICE_URI` | `https://api.stawi.org/profile` |
-| `FILE_SERVICE_URI` | `https://api.stawi.org/files` |
-| `REDIRECT_SERVICE_URI` | `https://api.stawi.org/redirect` |
-| `NOTIFICATION_SERVICE_URI` | `https://api.stawi.org/notification` |
-| `BILLING_SERVICE_URI` | `https://api.stawi.org/payment` |
-| `CHECKOUT_SERVICE_URI` | `https://api.stawi.org/checkout` |
-| `CHECKOUT_PUBLIC_BASE_URL` | `https://pay.stawi.org` |
-
-## Pub/Sub (matching)
-
-| Topic | Purpose |
-|-------|---------|
-| `opportunities-matching-events` | Frame default events |
-| `opportunities-fanout` | Path A: worker → matching after embed |
-| `opportunities-cv-embed` | CV embed stage push |
-
-Cluster worker publish: `gcppubsub://stawi-opportunities/opportunities-fanout`.
-
-## Extensions (product Neon)
+## Extensions (Neon)
 
 ```hcl
 neon_extensions = [
@@ -99,49 +82,11 @@ neon_extensions = [
 ]
 ```
 
-Avoid: `pg_search`, `vectorscale`, crawl hypertables on Neon.
+Timescale hypertables/policies soft-fail on Apache Neon editions (migration notices).
 
-## Full cutover checklist
-
-### Vault (cluster dual-write)
+## Smoke
 
 ```bash
-# From SM (operator):
-gcloud secrets versions access latest \
-  --secret=opportunities-matching-database-url \
-  --project=stawi-opportunities
-
-# Seed Vault path used by ExternalSecret product-neon-credentials-opportunities:
-#   stawi/product-opportunities/common/product-neon
-#   product_database_url = <pooled Neon URL>
+curl -sS "https://api.stawi.org/opportunities/api/search?q=golang&limit=3"
+curl -sS "https://api.stawi.org/matching/candidates/match-kinds"
 ```
-
-### Worker
-
-Cluster workers set `PRODUCT_DATABASE_URL` + `MATCHING_FANOUT_QUEUE_URL=gcppubsub://stawi-opportunities/opportunities-fanout` + `GOOGLE_CLOUD_PROJECT=stawi-opportunities`.
-
-Grant GKE worker SA (or node SA) `roles/pubsub.publisher` on project `stawi-opportunities` for fan-out.
-
-### Lakebase Search
-
-1. Neon console → project → enable **Lakebase Search**.
-2. Re-apply matching (or `CREATE EXTENSION lakebase_text`) and re-run migrate job.
-3. Confirm `opportunities_search_bm25` index exists; API ranks with lakebase BM25.
-
-### Cluster customer surface
-
-- `opportunities-api` / `opportunities-matching` Helm `replicaCount: 0`
-- Cluster HTTPRoutes for `/jobs` and `/matching` have empty `parentRefs` (detached)
-
-## Verification gates
-
-1. Matching Ready; product migrations applied; `lakebase_text` present when Lakebase Search enabled.
-2. API Ready; `SEARCH_BACKEND=lakebase_text`; search returns ranked hits after data.
-3. Worker dual-DB: one crawl → row in Neon `opportunities`.
-4. SPA: `/matching/me/*` + discovery via `/opportunities` (not `/jobs`).
-5. Neon has **no** `job_ingest_queue` / `url_frontier`.
-6. Cluster API + matching scaled to zero; cluster gateway routes detached.
-
-## Rollback
-
-Before scale-to-zero: re-point edge to cluster gateway. After: treat Neon product as forward-only (greenfield).
