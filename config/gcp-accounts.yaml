@@ -213,3 +213,21 @@ accounts:
           managed-by: cloud-deployment
           domain: opportunities
           environment: prod
+  finance:
+    description: Fintech domain GCP (loans, savings, funding, operations, limits). Bootstrap with bootstrap-gcp-account.sh.
+    owners:
+      - platform
+      - finance-team
+    sensitivity: critical
+    envs:
+      stawi-prod:
+        # Filled by scripts/bootstrap-gcp-account.sh --account finance --project stawi-finance
+        project_id: stawi-finance
+        region: europe-west1
+        workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-actions
+        deploy_service_account: tofu-deploy@stawi-finance.iam.gserviceaccount.com
+        sops_auth_path: credentials/gcp/finance/stawi-prod/auth.yaml
+        labels:
+          managed-by: cloud-deployment
+          domain: finance
+          environment: prod
