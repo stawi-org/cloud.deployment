@@ -69,11 +69,12 @@ module "frame" {
   extra_secret_ids = local.inference_secret_ids
 
   secret_env_extra = {
-    # Primary keys (NVIDIA Build nvapi-… in secondary secret shell historically).
+    # Ordered primary keys: Google Gemini (comma-separated).
     # REQUIRED: seed a version before Cloud Run can start this revision.
-    INFERENCE_API_KEYS = { secret = local.inference_secondary_secret }
-    # Optional Google Gemini keys after primary degrades.
-    INFERENCE_SECONDARY_API_KEYS = { secret = local.inference_primary_secret }
+    INFERENCE_API_KEYS = { secret = local.inference_primary_secret }
+    # Secondary NVIDIA Build after primary keys degrade.
+    # Seed OOB: platform-chat-agent-inference-secondary-api-keys (nvapi-…)
+    INFERENCE_SECONDARY_API_KEYS = { secret = local.inference_secondary_secret }
   }
 
   app_env = {
@@ -83,14 +84,13 @@ module "frame" {
     NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH = "/ns/notifications/sa/service-notification"
 
     # --- Sticky multi-key inference (service-profile apps/chatagent/llm) ---
-    # Primary: NVIDIA Build OpenAI-compat (working in prod; Google returned
-    # "Please pass a valid API key" from Cloud Run while nvapi works).
-    INFERENCE_PROVIDER = "custom"
-    INFERENCE_BASE_URL = "https://integrate.api.nvidia.com"
-    INFERENCE_MODEL    = "meta/llama-3.1-8b-instruct"
-    # Secondary: Gemini OpenAI-compat after NVIDIA degrades.
-    INFERENCE_SECONDARY_PROVIDER = "google"
-    INFERENCE_SECONDARY_MODEL    = "gemini-3.6-flash"
+    # Primary: Gemini OpenAI-compat (keys in INFERENCE_API_KEYS secret).
+    INFERENCE_PROVIDER = "google"
+    INFERENCE_MODEL    = "gemini-3.6-flash"
+    # Secondary: NVIDIA Build OpenAI-compatible API after Google degrades.
+    INFERENCE_SECONDARY_PROVIDER = "custom"
+    INFERENCE_SECONDARY_BASE_URL = "https://integrate.api.nvidia.com"
+    INFERENCE_SECONDARY_MODEL    = "meta/llama-3.1-8b-instruct"
     INFERENCE_FAILOVER_COOLDOWN  = "2m"
   }
 }
