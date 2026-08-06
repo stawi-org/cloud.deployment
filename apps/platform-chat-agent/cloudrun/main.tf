@@ -69,12 +69,11 @@ module "frame" {
   extra_secret_ids = local.inference_secret_ids
 
   secret_env_extra = {
-    # Ordered primary keys: "key1,key2,key3" (sticky failover within Google).
+    # Primary keys (NVIDIA Build nvapi-… in secondary secret shell historically).
     # REQUIRED: seed a version before Cloud Run can start this revision.
-    INFERENCE_API_KEYS = { secret = local.inference_primary_secret }
-    # Secondary NVIDIA Build (OpenAI-compat) after primary keys degrade.
-    # Seed OOB: platform-chat-agent-inference-secondary-api-keys (nvapi-…)
-    INFERENCE_SECONDARY_API_KEYS = { secret = local.inference_secondary_secret }
+    INFERENCE_API_KEYS = { secret = local.inference_secondary_secret }
+    # Optional Google Gemini keys after primary degrades.
+    INFERENCE_SECONDARY_API_KEYS = { secret = local.inference_primary_secret }
   }
 
   app_env = {
@@ -84,15 +83,14 @@ module "frame" {
     NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH = "/ns/notifications/sa/service-notification"
 
     # --- Sticky multi-key inference (service-profile apps/chatagent/llm) ---
-    # Primary: Gemini OpenAI-compat (keys in INFERENCE_API_KEYS secret).
-    # gemini-2.0-flash is retired for new traffic; 3.6-flash verified via OpenAI-compat.
-    INFERENCE_PROVIDER = "google"
-    INFERENCE_MODEL    = "gemini-3.6-flash"
-    # Secondary: NVIDIA Build OpenAI-compatible API (integrate.api.nvidia.com).
-    # Used only after Google keys are degraded; cooldown then prefer primary again.
-    INFERENCE_SECONDARY_PROVIDER = "custom"
-    INFERENCE_SECONDARY_BASE_URL = "https://integrate.api.nvidia.com"
-    INFERENCE_SECONDARY_MODEL    = "meta/llama-3.1-8b-instruct"
+    # Primary: NVIDIA Build OpenAI-compat (working in prod; Google returned
+    # "Please pass a valid API key" from Cloud Run while nvapi works).
+    INFERENCE_PROVIDER = "custom"
+    INFERENCE_BASE_URL = "https://integrate.api.nvidia.com"
+    INFERENCE_MODEL    = "meta/llama-3.1-8b-instruct"
+    # Secondary: Gemini OpenAI-compat after NVIDIA degrades.
+    INFERENCE_SECONDARY_PROVIDER = "google"
+    INFERENCE_SECONDARY_MODEL    = "gemini-3.6-flash"
     INFERENCE_FAILOVER_COOLDOWN  = "2m"
   }
 }
