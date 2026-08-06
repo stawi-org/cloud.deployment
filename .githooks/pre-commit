@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# git-hooks/pre-commit — lint + full tests before allowing a commit.
+#
+# Source of truth: github.com/antinvestor/common (scripts/git-hooks/)
+# Install:  scripts/git-hooks/install-all.sh
+# Enable:   git config core.hooksPath .githooks
+#
+# Escape hatches (use sparingly):
+#   SKIP_HOOKS=1 git commit ...
+#   git commit --no-verify
+#   PRECOMMIT_SKIP_TESTS=1   # lint/format only
+#   PRECOMMIT_QUICK=1        # same as SKIP_TESTS
+#
+# Version: 2026-08-06.2
+set -euo pipefail
+
+HOOK_NAME="pre-commit"
+
+if [[ "${SKIP_HOOKS:-}" == "1" || "${SKIP_HOOKS:-}" == "true" ]]; then
+  echo "[$HOOK_NAME] SKIP_HOOKS set — skipping checks"
+  exit 0
+fi
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$ROOT"
+
+# Only gate commits that change source / config that CI cares about.
+STAGED="$(git diff --cached --name-only --diff-filter=ACM || true)"
+if [[ -z "$STAGED" ]]; then
+  exit 0
+fi
+
+relevant_change=0
+while IFS= read -r f; do
+  case "$f" in
+    *.go|*.mod|*.sum|go.work|go.work.sum) relevant_change=1 ;;
+    *.dart|pubspec.yaml|pubspec.lock|analysis_options.yaml) relevant_change=1 ;;
+    *.ts|*.tsx|*.js|*.jsx|package.json|package-lock.json|yarn.lock|pnpm-lock.yaml) relevant_change=1 ;;
+    *.py|requirements*.txt|pyproject.toml|setup.py|setup.cfg|Pipfile|poetry.lock) relevant_change=1 ;;
+    *.rs|Cargo.toml|Cargo.lock) relevant_change=1 ;;
+    *.proto|buf.yaml|buf.gen.yaml|buf.lock) relevant_change=1 ;;
+    Makefile|Makefile.*|*.mk|.golangci.yml|.golangci.yaml) relevant_change=1 ;;
+    *.yaml|*.yml)
+      # Treat k8s/CI/config YAML as relevant when co-located with app code.
+      relevant_change=1
+      ;;
+  esac
+done <<< "$STAGED"
+
+if [[ "$relevant_change" -eq 0 ]]; then
+  echo "[$HOOK_NAME] No source/config changes staged — skipping lint/tests"
+  exit 0
+fi
+
+has_make_target() {
+  local target="$1"
+  [[ -f Makefile ]] || return 1
+  make -qp 2>/dev/null | awk -F':' '
+    /^# Not a target:|^$/ { next }
+    /^[^.#% ][^$#\/\t=]*:([^=]|$)/ {
+      split($1, a, " ")
+      print a[1]
+    }' | grep -Fxq "$target"
+}
+
+run_make() {
+  local target="$1"
+  echo "[$HOOK_NAME] make $target"
+  make "$target"
+}
+
+# After formatters, ensure the developer re-stages auto-fixed files.
+ensure_format_staged() {
+  local dirty
+  dirty="$(git diff --name-only || true)"
+  if [[ -n "$dirty" ]]; then
+    echo ""
+    echo "[$HOOK_NAME] Formatter/linter modified working tree files:"
+    echo "$dirty"
+    echo ""
+    echo "Review the changes, stage them (git add ...), and commit again."
+    exit 1
+  fi
+}
+
+run_go_fallback() {
+  if ! command -v go >/dev/null 2>&1; then
+    echo "[$HOOK_NAME] go not found; cannot run Go checks" >&2
+    exit 1
+  fi
+  echo "[$HOOK_NAME] gofmt -l (must be empty)"
+  local bad
+  bad="$(gofmt -l $(git ls-files '*.go' 2>/dev/null) 2>/dev/null || true)"
+  if [[ -n "$bad" ]]; then
+    echo "Files need gofmt:"
+    echo "$bad"
+    exit 1
+  fi
+  echo "[$HOOK_NAME] go vet ./..."
+  go vet ./...
+  if command -v golangci-lint >/dev/null 2>&1; then
+    echo "[$HOOK_NAME] golangci-lint run"
+    golangci-lint run
+  fi
+  if [[ "${PRECOMMIT_SKIP_TESTS:-}" != "1" && "${PRECOMMIT_QUICK:-}" != "1" ]]; then
+    echo "[$HOOK_NAME] go test ./..."
+    go test ./...
+  fi
+}
+
+run_dart_fallback() {
+  if command -v dart >/dev/null 2>&1; then
+    echo "[$HOOK_NAME] dart format --output=none --set-exit-if-changed ."
+    dart format --output=none --set-exit-if-changed .
+    echo "[$HOOK_NAME] dart analyze"
+    dart analyze
+  fi
+  if [[ "${PRECOMMIT_SKIP_TESTS:-}" != "1" && "${PRECOMMIT_QUICK:-}" != "1" ]]; then
+    if command -v flutter >/dev/null 2>&1 && grep -q 'flutter:' pubspec.yaml 2>/dev/null; then
+      echo "[$HOOK_NAME] flutter test"
+      flutter test
+    elif command -v dart >/dev/null 2>&1; then
+      echo "[$HOOK_NAME] dart test"
+      dart test
+    fi
+  fi
+}
+
+run_node_fallback() {
+  if [[ -f package.json ]]; then
+    if command -v npm >/dev/null 2>&1; then
+      if grep -q '"lint"' package.json; then
+        echo "[$HOOK_NAME] npm run lint"
+        npm run lint
+      fi
+      if [[ "${PRECOMMIT_SKIP_TESTS:-}" != "1" && "${PRECOMMIT_QUICK:-}" != "1" ]]; then
+        if grep -q '"test"' package.json; then
+          echo "[$HOOK_NAME] npm test"
+          npm test
+        fi
+      fi
+    fi
+  fi
+}
+
+run_python_fallback() {
+  if command -v ruff >/dev/null 2>&1; then
+    echo "[$HOOK_NAME] ruff check ."
+    ruff check .
+  elif command -v flake8 >/dev/null 2>&1; then
+    echo "[$HOOK_NAME] flake8"
+    flake8
+  fi
+  if [[ "${PRECOMMIT_SKIP_TESTS:-}" != "1" && "${PRECOMMIT_QUICK:-}" != "1" ]]; then
+    if command -v pytest >/dev/null 2>&1; then
+      echo "[$HOOK_NAME] pytest"
+      pytest
+    fi
+  fi
+}
+
+echo "[$HOOK_NAME] Running local quality gates in $ROOT"
+echo "[$HOOK_NAME] (set PRECOMMIT_QUICK=1 to skip tests; SKIP_HOOKS=1 to skip all)"
+
+# Prefer Makefile targets — they match CI most closely.
+if [[ -f Makefile ]]; then
+  # Format / lint phase
+  if has_make_target format; then
+    run_make format
+  elif has_make_target fmt; then
+    run_make fmt
+  fi
+  if has_make_target lint; then
+    # format often includes lint; still run lint when present and distinct.
+    if ! has_make_target format; then
+      run_make lint
+    fi
+  elif has_make_target vet; then
+    if ! has_make_target format && ! has_make_target fmt; then
+      run_make vet
+    fi
+  fi
+
+  ensure_format_staged
+
+  # Full test phase
+  if [[ "${PRECOMMIT_SKIP_TESTS:-}" == "1" || "${PRECOMMIT_QUICK:-}" == "1" ]]; then
+    echo "[$HOOK_NAME] skipping tests (PRECOMMIT_SKIP_TESTS/PRECOMMIT_QUICK)"
+  else
+    if has_make_target test; then
+      run_make test
+    elif has_make_target tests; then
+      run_make tests
+    elif has_make_target check; then
+      run_make check
+    elif [[ -f go.mod ]]; then
+      run_go_fallback
+    else
+      echo "[$HOOK_NAME] WARNING: no make test/tests/check target found"
+    fi
+  fi
+elif [[ -f go.mod ]]; then
+  run_go_fallback
+  ensure_format_staged
+elif [[ -f pubspec.yaml ]]; then
+  run_dart_fallback
+  ensure_format_staged
+elif [[ -f package.json ]]; then
+  run_node_fallback
+elif [[ -f pyproject.toml || -f setup.py || -f requirements.txt ]]; then
+  run_python_fallback
+else
+  echo "[$HOOK_NAME] No Makefile/go.mod/pubspec/package.json — nothing to run"
+fi
+
+echo "[$HOOK_NAME] OK — lint/tests passed"
+exit 0

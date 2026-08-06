@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# git-hooks/pre-push — full lint + tests before allowing a push to remote.
+#
+# Source of truth: github.com/antinvestor/common (scripts/git-hooks/)
+# Install:  scripts/git-hooks/install-all.sh
+#
+# Catches --no-verify commits and ensures CI-equivalent checks before GitHub.
+#
+# Escape hatches:
+#   SKIP_HOOKS=1 git push ...
+#   git push --no-verify
+#
+# Version: 2026-08-06.2
+set -euo pipefail
+
+HOOK_NAME="pre-push"
+
+if [[ "${SKIP_HOOKS:-}" == "1" || "${SKIP_HOOKS:-}" == "true" ]]; then
+  echo "[$HOOK_NAME] SKIP_HOOKS set — skipping checks"
+  exit 0
+fi
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$ROOT"
+
+# If nothing is being pushed (e.g. delete-only), stdin may still list refs.
+# Always run when Makefile/go.mod present — cheap relative to a red CI cycle.
+
+has_make_target() {
+  local target="$1"
+  [[ -f Makefile ]] || return 1
+  make -qp 2>/dev/null | awk -F':' '
+    /^# Not a target:|^$/ { next }
+    /^[^.#% ][^$#\/\t=]*:([^=]|$)/ {
+      split($1, a, " ")
+      print a[1]
+    }' | grep -Fxq "$target"
+}
+
+run_make() {
+  local target="$1"
+  echo "[$HOOK_NAME] make $target"
+  make "$target"
+}
+
+echo "[$HOOK_NAME] Running full quality gates before push in $ROOT"
+
+if [[ -f Makefile ]]; then
+  if has_make_target format; then
+    run_make format
+  elif has_make_target fmt; then
+    run_make fmt
+  fi
+  if has_make_target lint && ! has_make_target format; then
+    run_make lint
+  fi
+  if has_make_target test; then
+    run_make test
+  elif has_make_target tests; then
+    run_make tests
+  elif has_make_target check; then
+    run_make check
+  elif [[ -f go.mod ]]; then
+    echo "[$HOOK_NAME] go test ./..."
+    go test ./...
+  else
+    echo "[$HOOK_NAME] WARNING: no test target found"
+  fi
+elif [[ -f go.mod ]]; then
+  command -v go >/dev/null 2>&1 || { echo "go not found" >&2; exit 1; }
+  if command -v golangci-lint >/dev/null 2>&1; then
+    echo "[$HOOK_NAME] golangci-lint run"
+    golangci-lint run
+  else
+    echo "[$HOOK_NAME] go vet ./..."
+    go vet ./...
+  fi
+  echo "[$HOOK_NAME] go test ./..."
+  go test ./...
+elif [[ -f pubspec.yaml ]]; then
+  if command -v dart >/dev/null 2>&1; then
+    dart analyze
+  fi
+  if command -v flutter >/dev/null 2>&1 && grep -q 'flutter:' pubspec.yaml 2>/dev/null; then
+    flutter test
+  elif command -v dart >/dev/null 2>&1; then
+    dart test
+  fi
+elif [[ -f package.json ]] && command -v npm >/dev/null 2>&1; then
+  grep -q '"lint"' package.json && npm run lint || true
+  grep -q '"test"' package.json && npm test || true
+else
+  echo "[$HOOK_NAME] No known project type — skipping"
+  exit 0
+fi
+
+echo "[$HOOK_NAME] OK — ready to push"
+exit 0
