@@ -245,3 +245,22 @@ accounts:
           managed-by: cloud-deployment
           domain: imports
           environment: prod
+  manufacturing:
+    description: GCP account manufacturing (service-manufacturing on stawi-manufacturing)
+    owners:
+      - platform
+    sensitivity: medium
+    envs:
+      stawi-prod:
+        # Created/bootstrapped by scripts/bootstrap-gcp-account.sh (fills PROJECT_NUMBER).
+        project_id: stawi-manufacturing
+        region: europe-west1
+        workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-actions
+        deploy_service_account: tofu-deploy@stawi-manufacturing.iam.gserviceaccount.com
+        ship_workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-ship
+        ship_service_account: cloudrun-ship@stawi-manufacturing.iam.gserviceaccount.com
+        sops_auth_path: credentials/gcp/manufacturing/stawi-prod/auth.yaml
+        labels:
+          managed-by: cloud-deployment
+          domain: manufacturing
+          environment: prod
