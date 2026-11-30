@@ -4515,3 +4515,29 @@ class service_stawi implements Namespace {
       this.related.granted_stawi_job_run.includes(ctx.subject),
   }
 }
+
+// Opportunities crawl control (deployment.manifests; not generated from a proto: the opportunities api has no Connect
+// service). Tenancy registers the namespace (service-authentication migration
+// 20261130_02_service_opportunities_namespace.sql) with crawl_operate bound to the owner and admin roles, so tenancy's
+// normal access flow writes and deletes the role tuples on <tenant>/<partition>. The api's admin surface
+// (opportunities-api /admin/*) checks service_opportunities:<Stawi CV tenant>/<Stawi CV partition>#crawl_operate for
+// the operator's profile id. Members, viewers and operators do not get it; neither does the service relation.
+class service_opportunities implements Namespace {
+  related: {
+    owner: profile_user[]
+    admin: profile_user[]
+    operator: profile_user[]
+    viewer: profile_user[]
+    member: profile_user[]
+    service: (profile_user | tenancy_access)[]
+
+    granted_crawl_operate: (profile_user | service_opportunities)[]
+  }
+
+  permits = {
+    crawl_operate: (ctx: Context): boolean =>
+      this.related.admin.includes(ctx.subject) ||
+      this.related.owner.includes(ctx.subject) ||
+      this.related.granted_crawl_operate.includes(ctx.subject),
+  }
+}
