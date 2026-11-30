@@ -4515,3 +4515,18 @@ class service_stawi implements Namespace {
       this.related.granted_stawi_job_run.includes(ctx.subject),
   }
 }
+
+// Opportunities operations (deployment.manifests; not generated from a proto). The api's admin surface
+// (opportunities-api /admin/*: crawl settings, sources, recipes, catalog operations) checks
+// opportunities_ops:crawl#crawl_operate for the operator's profile id (bare subject id, Frame's checkers).
+// `operators` is granted only by explicit tuples: no partition role or tenancy_access subject set reaches it.
+class opportunities_ops implements Namespace {
+  related: {
+    operators: profile_user[]
+  }
+
+  permits = {
+    crawl_operate: (ctx: Context): boolean =>
+      this.related.operators.includes(ctx.subject),
+  }
+}
