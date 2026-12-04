@@ -97,6 +97,7 @@ class service_billing implements Namespace {
     granted_invoice_manage: (profile_user | service_billing)[]
     granted_payment_record: (profile_user | service_billing)[]
     granted_credit_note_issue: (profile_user | service_billing)[]
+    granted_invoice_refund: (profile_user | service_billing)[]
     granted_payment_collect: (profile_user | service_billing)[]
     granted_provider_subscription_sync: (profile_user | service_billing)[]
     granted_credit_view: (profile_user | service_billing)[]
@@ -210,6 +211,12 @@ class service_billing implements Namespace {
       this.related.owner.includes(ctx.subject) ||
       this.related.service.includes(ctx.subject) ||
       this.related.granted_credit_note_issue.includes(ctx.subject),
+
+    invoice_refund: (ctx: Context): boolean =>
+      this.related.admin.includes(ctx.subject) ||
+      this.related.owner.includes(ctx.subject) ||
+      this.related.service.includes(ctx.subject) ||
+      this.related.granted_invoice_refund.includes(ctx.subject),
 
     payment_collect: (ctx: Context): boolean =>
       this.related.admin.includes(ctx.subject) ||
@@ -1517,6 +1524,7 @@ class service_payment implements Namespace {
     granted_prompt_initiate: (profile_user | service_payment)[]
     granted_payment_link_create: (profile_user | service_payment)[]
     granted_reconcile: (profile_user | service_payment)[]
+    granted_payment_refund: (profile_user | service_payment)[]
   }
 
   permits = {
@@ -1584,6 +1592,12 @@ class service_payment implements Namespace {
       this.related.owner.includes(ctx.subject) ||
       this.related.service.includes(ctx.subject) ||
       this.related.granted_reconcile.includes(ctx.subject),
+
+    payment_refund: (ctx: Context): boolean =>
+      this.related.admin.includes(ctx.subject) ||
+      this.related.owner.includes(ctx.subject) ||
+      this.related.service.includes(ctx.subject) ||
+      this.related.granted_payment_refund.includes(ctx.subject),
   }
 }
 
