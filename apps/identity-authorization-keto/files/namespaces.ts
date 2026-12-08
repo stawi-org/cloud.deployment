@@ -589,6 +589,7 @@ class service_geolocation implements Namespace {
     granted_track_view: (profile_user | service_geolocation)[]
     granted_nearby_view: (profile_user | service_geolocation)[]
     granted_area_subjects_view: (profile_user | service_geolocation)[]
+    granted_scheduler_run: (profile_user | service_geolocation)[]
   }
 
   permits = {
@@ -651,6 +652,10 @@ class service_geolocation implements Namespace {
       this.related.owner.includes(ctx.subject) ||
       this.related.service.includes(ctx.subject) ||
       this.related.granted_area_subjects_view.includes(ctx.subject),
+
+    scheduler_run: (ctx: Context): boolean =>
+      this.related.service.includes(ctx.subject) ||
+      this.related.granted_scheduler_run.includes(ctx.subject),
   }
 }
 
