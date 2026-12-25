@@ -1,6 +1,6 @@
 # platform-commerce
 
-Commerce service (antinvestor/service-commerce `apps/default`): shops,
+Commerce service (stawi-org/service-commerce `apps/default`): shops,
 catalog, carts, orders, hosted checkout hand-off, fulfilment, B2B pricing,
 end-of-day ledger posting. Product surface `api.stawi.org/commerce`.
 

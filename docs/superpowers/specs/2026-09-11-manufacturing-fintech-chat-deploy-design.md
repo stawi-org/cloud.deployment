@@ -10,7 +10,7 @@ Get the three service families under `~/code` running in production:
 | Family | Repo | Target |
 |--------|------|--------|
 | Fintech | antinvestor/service-fintech | Cloud Run, `stawi-finance` (existing account `finance`) |
-| Manufacturing | antinvestor/service-manufacturing | Cloud Run, new project `stawi-manufacturing` (new account `manufacturing`) |
+| Manufacturing | stawi-org/service-manufacturing | Cloud Run, new project `stawi-manufacturing` (new account `manufacturing`) |
 | Chat | stawilabs/chat | Kubernetes cluster (deployment.manifests, `communications` namespace) with Valkey as the gateway cache — **not** Cloud Run |
 
 ## Fintech

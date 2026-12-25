@@ -1,4 +1,4 @@
-image                    = "ghcr.io/antinvestor/service-manufacturing:v0.2.1"
+image                    = "ghcr.io/stawi-org/service-manufacturing:v0.2.1"
 resource_path            = "/manufacturing"
 has_database             = true
 memory                   = "512Mi"

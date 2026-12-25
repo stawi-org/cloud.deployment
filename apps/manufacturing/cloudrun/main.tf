@@ -1,4 +1,4 @@
-# manufacturing — Frame Cloud Run (antinvestor/service-manufacturing apps/default).
+# manufacturing — Frame Cloud Run (stawi-org/service-manufacturing apps/default).
 # Recipes, inventory, production, quality, traceability. Single service, Neon DB,
 # default Pub/Sub events topic. Authz via identity Keto (stawi-identity).
 # OAUTH2_SIGNER_API_KEY uses SM secret hydra-webhook-psk (historical name; remote JWT signer, not Hydra admin).

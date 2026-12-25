@@ -1,4 +1,4 @@
-image                    = "ghcr.io/antinvestor/service-commerce-procurement:v0.4.3"
+image                    = "ghcr.io/stawi-org/service-commerce-procurement:v0.4.3"
 resource_path            = "/procurement"
 has_database             = true
 memory                   = "512Mi"
