@@ -766,7 +766,7 @@
         "title": "Commerce",
         "openapi_path": "/openapi.yaml"
       },
-      "notes": "Multi-shop commerce (antinvestor/service-commerce). Origin filled by refresh-origins after first apply on stawi-platform."
+      "notes": "Multi-shop commerce (stawi-org/service-commerce). Origin filled by refresh-origins after first apply on stawi-platform."
     },
     {
       "id": "procurement",
@@ -782,7 +782,7 @@
         "title": "Procurement",
         "openapi_path": "/openapi.yaml"
       },
-      "notes": "Suppliers, purchase orders, goods receipts (antinvestor/service-commerce). Origin filled by refresh-origins after first apply on stawi-platform."
+      "notes": "Suppliers, purchase orders, goods receipts (stawi-org/service-commerce). Origin filled by refresh-origins after first apply on stawi-platform."
     },
     {
       "id": "stawi",
@@ -830,7 +830,7 @@
         "title": "Manufacturing",
         "openapi_path": "/openapi.yaml"
       },
-      "notes": "Manufacturing service (antinvestor/service-manufacturing) on stawi-manufacturing."
+      "notes": "Manufacturing service (stawi-org/service-manufacturing) on stawi-manufacturing."
     }
   ]
 }
