@@ -507,6 +507,7 @@ class service_file implements Namespace {
 
     content_delete: (ctx: Context): boolean =>
       this.related.admin.includes(ctx.subject) ||
+      this.related.member.includes(ctx.subject) ||
       this.related.owner.includes(ctx.subject) ||
       this.related.service.includes(ctx.subject) ||
       this.related.granted_content_delete.includes(ctx.subject),
