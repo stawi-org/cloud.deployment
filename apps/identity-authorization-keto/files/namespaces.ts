@@ -687,6 +687,8 @@ class service_identity implements Namespace {
     granted_team_membership_manage: (profile_user | service_identity)[]
     granted_access_role_assignment_view: (profile_user | service_identity)[]
     granted_access_role_assignment_manage: (profile_user | service_identity)[]
+    granted_business_relationship_view: (profile_user | service_identity)[]
+    granted_business_relationship_manage: (profile_user | service_identity)[]
     granted_investor_view: (profile_user | service_identity)[]
     granted_investor_manage: (profile_user | service_identity)[]
     granted_client_group_view: (profile_user | service_identity)[]
@@ -848,6 +850,22 @@ class service_identity implements Namespace {
       this.related.owner.includes(ctx.subject) ||
       this.related.service.includes(ctx.subject) ||
       this.related.granted_access_role_assignment_manage.includes(ctx.subject),
+
+    business_relationship_view: (ctx: Context): boolean =>
+      this.related.admin.includes(ctx.subject) ||
+      this.related.member.includes(ctx.subject) ||
+      this.related.operator.includes(ctx.subject) ||
+      this.related.owner.includes(ctx.subject) ||
+      this.related.service.includes(ctx.subject) ||
+      this.related.viewer.includes(ctx.subject) ||
+      this.related.granted_business_relationship_view.includes(ctx.subject),
+
+    business_relationship_manage: (ctx: Context): boolean =>
+      this.related.admin.includes(ctx.subject) ||
+      this.related.operator.includes(ctx.subject) ||
+      this.related.owner.includes(ctx.subject) ||
+      this.related.service.includes(ctx.subject) ||
+      this.related.granted_business_relationship_manage.includes(ctx.subject),
 
     investor_view: (ctx: Context): boolean =>
       this.related.admin.includes(ctx.subject) ||
